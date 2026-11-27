@@ -442,7 +442,7 @@ SUMMARY_FILE="/tmp/buildx-summary-$(date +%s).txt"
             if [ -f "$TARGET_LOG" ]; then
                 if grep -q '^TIMEOUT: build exceeded ' "$TARGET_LOG"; then
                     echo "  └─ Reason: Build timeout (limit $BUILD_TIMEOUT)"
-                elif grep -q "permission denied" "$TARGET_LOG" 2>/dev/null; then
+                elif grep -Eiq 'permission denied while trying to connect to the [Dd]ocker (daemon )?(API|socket)|dial unix /[^ ]*docker.sock: connect: permission denied' "$TARGET_LOG" 2>/dev/null; then
                     echo "  └─ Reason: Permission denied (Docker daemon access)"
                     elif grep -q "ERROR\|error:" "$TARGET_LOG" 2>/dev/null; then
                     echo "  └─ Error details:"
@@ -487,7 +487,7 @@ else
         if [ -f "$TARGET_LOG" ]; then
             if grep -q '^TIMEOUT: build exceeded ' "$TARGET_LOG"; then
                 echo "  └─ Reason: Build timeout (limit $BUILD_TIMEOUT)"
-            elif grep -q "permission denied" "$TARGET_LOG" 2>/dev/null; then
+            elif grep -Eiq 'permission denied while trying to connect to the [Dd]ocker (daemon )?(API|socket)|dial unix /[^ ]*docker.sock: connect: permission denied' "$TARGET_LOG" 2>/dev/null; then
                 echo "  └─ Reason: Permission denied (Docker daemon access)"
                 elif grep -q "ERROR\|error:" "$TARGET_LOG" 2>/dev/null; then
                 echo "  └─ Error details:"

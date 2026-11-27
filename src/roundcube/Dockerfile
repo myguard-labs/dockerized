@@ -108,7 +108,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         git unzip curl xz-utils ca-certificates locales ;\
     rm -f /usr/bin/ucf ;\
     dpkg-divert --local --rename --remove /usr/bin/ucf ;\
-    [ -z "$ucf_new" ] || apt-mark auto ucf ;\
+    test -z "$ucf_new" || apt-mark auto ucf ;\
     test -x /usr/bin/ucf ; test ! -e /usr/bin/ucf.real ;\
     # ---- composer (transient) ----
     php -r "copy('https://getcomposer.org/installer', '/tmp/composer-setup.php');" ;\
@@ -145,7 +145,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         | tar xz --strip-components=1 -C "${INSTALLDIR}" ;\
     cd "${INSTALLDIR}" ;\
     # RC <=1.6 ships composer.json-dist; RC 1.7+ ships composer.json directly.
-    [ -f composer.json-dist ] && mv composer.json-dist composer.json || true ;\
+    test -f composer.json-dist && mv composer.json-dist composer.json || true ;\
     # Pull elastic4mobile from the eilandert fork, NOT upstream. The fork keeps
     # the upstream composer name `roundcube/elastic4mobile`, so without this repo
     # entry composer resolves it off plugins.roundcube.net (upstream).
@@ -166,10 +166,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     composer config repositories.elastic4mobile '{"type":"package","package":{"name":"roundcube/elastic4mobile","version":"dev-master","type":"roundcube-plugin","dist":{"type":"tar","url":"https://github.com/eilandert/roundcube-elastic4mobile/archive/refs/heads/master.tar.gz"},"require":{"php":">=7.3.0","roundcube/plugin-installer":">=0.1.3","mobiledetect/mobiledetectlib":"^4.8"}}}' ;\
     composer -n update --no-dev --no-scripts --no-autoloader ;\
     # All extra deps in ONE require: a single dependency solve instead of six.
-    # (-W lets transitive constraints upgrade; --no-scripts skips package post
-    # hooks; --no-autoloader is NOT a require option, so the authoritative
-    # classmap is generated once at the end instead.)
-    composer -n require -W --no-scripts \
+    # Generate the authoritative classmap in this invocation, while the
+    # Roundcube installer knows its install paths. A separate dump-autoload
+    # reloads the installer before those paths are initialized.
+    composer -n require -W --no-scripts --update-no-dev --classmap-authoritative \
         roundcube/elastic4mobile:dev-master \
         alexandregz/twofactor_gauthenticator:dev-master \
         texxasrulez/scheduled_sending \
@@ -210,19 +210,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # jfcherng plugin-quota reads $args['percent'] in quota_message() even when
     # the IMAP server returns no QUOTA (unlimited mailbox) and the key is unset,
     # spamming "Undefined array key percent" PHP warnings. Default to 0.
-    sed -ri "s/\\\$args\\['percent'\\] >= \\\$percent/(\\\$args['percent'] ?? 0) >= \\\$percent/" \
+    sed -ri 's/\$args\[\x27percent\x27\] >= \$percent/($args[\x27percent\x27] ?? 0) >= $percent/' \
         plugins/quota/quota.php ;\
     # Local custom skins staged by the COPY above (drop README/thumbnail-only
     # cruft is fine; both extend elastic which is present).
     cp -a /usr/local/share/roundcube-skins/gmail      skins/gmail ;\
     cp -a /usr/local/share/roundcube-skins/outlook365 skins/outlook365 ;\
     rm -rf /usr/local/share/roundcube-skins ;\
-    # One optimized autoload generation for the whole install (the per-plugin
-    # `composer upgrade` loop was redundant — plugins ship their own deps via
-    # the core composer.json, and re-solving 16× was the build's slowest step).
-    # Authoritative classmap: best runtime perf on a read-only image where the
-    # code never changes (no per-request filesystem stat; -a implies --optimize).
-    composer -n dump-autoload --classmap-authoritative --no-dev ;\
     # ---- fail the build if an enabled plugin's classes are unresolvable ----
     # A missing composer dep does NOT fail `require` (see the elastic4mobile
     # note above) — it fails at RUNTIME on the first request, with the whole

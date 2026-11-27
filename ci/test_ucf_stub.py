@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check the ucf stub around the PHP installs and the merged multi install.
 
 ucf asks debconf about every module .ini it registers, which dominated PHP
@@ -24,7 +23,7 @@ PKG = re.compile(r"^\s+php[0-9.]+(-[a-z0-9]+)? (\\|;\\)$")
 
 def stub(name):
     text = GEN.read_text()
-    return re.search(rf"UCF_STUB_{name} <<'EOF' \|\| true\n(.*?)\nEOF", text, re.S).group(1)
+    return re.search(rf"UCF_STUB_{name} <<'EOF' \|\| true\n(.*?)\nEOF", text, re.DOTALL).group(1)
 
 
 def php_versions():
@@ -38,7 +37,7 @@ def check_install(text):
     on, off = stub("ON").split("\n"), stub("OFF").split("\n")
     problems = []
     if text.count(FAST) != 1:
-        return ["want exactly one stubbed install, got %d" % text.count(FAST)]
+        return [f"want exactly one stubbed install, got {text.count(FAST)}"]
     i = [l.strip() for l in lines].index(FAST)
     if lines[i - len(on):i] != on:
         problems.append("ucf stub not right before the install")
@@ -46,18 +45,18 @@ def check_install(text):
     while j < len(lines) and PKG.match(lines[j]) and lines[j].endswith(" \\"):
         j += 1
     if j >= len(lines) or not PKG.match(lines[j]) or not lines[j].endswith(" ;\\"):
-        problems.append("package list does not end in ' ;\\' at line %d" % (j + 1))
+        problems.append(f"package list does not end in ' ;\\' at line {j + 1}")
     elif lines[j + 1:j + 1 + len(off)] != off:
         problems.append("real ucf not restored right after the install")
     plain = [l for l in lines if "apt-get install" in l and re.search(r"\bphp[0-9]", l)]
     if plain:
-        problems.append("unstubbed php install: %s" % plain)
+        problems.append(f"unstubbed php install: {plain}")
     return problems
 
 
 def run_generator(tree):
     return subprocess.run(["bash", str(tree / "src/php-fpm/.generate.sh")],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, check=False)
 
 
 def copy_tree(dst):
@@ -105,6 +104,9 @@ class UcfStub(unittest.TestCase):
     def test_roundcube_and_vimbadmin_carry_same_stub(self):
         for name in ("roundcube", "vimbadmin"):
             text = (ROOT / "src" / name / "Dockerfile").read_text()
+            # POSIX test and [ ] are equivalent; Roundcube uses test because
+            # Semgrep's Dockerfile shell parser rejects [ ] followed by ||.
+            text = text.replace('test -z "$ucf_new"', '[ -z "$ucf_new" ]')
             with self.subTest(image=name):
                 self.assertIn(stub("ON") + "\n" + "    " + FAST, text)
                 self.assertIn("\n" + stub("OFF") + " ;\\\n", text)
