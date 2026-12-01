@@ -36,7 +36,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     set -ex ;\
     rm -f /etc/apt/apt.conf.d/docker-clean ;\
     echo "deb [signed-by=/usr/share/keyrings/deb.myguard.nl.gpg] http://deb.myguard.nl:8888 ${DIST} main" > /etc/apt/sources.list.d/deb.myguard.nl.list ;\
-    apt-get update ;\
+    # Transient proxy/mirror outages: retry each fetch, fail apt-get update on \
+    # any fetch error (it only warns by default and the install then dies with \
+    # "no installation candidate"), and retry the whole update a few times. \
+    echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99build-retries ;\
+    apt_ok=0 ;\
+    for _ in 1 2 3; do \
+      if apt-get update --error-on=any; then apt_ok=1; break; fi; \
+      sleep 30; \
+    done ;\
+    [ "${apt_ok}" = 1 ] ;\
     : ;\
     # Server package before lua-resty: lua-resty-core's Lua ABI alternatives list
     # the first provider's server first, and apt only resolves to this server's Lua
@@ -59,6 +68,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       openssl \
       ssl-cert \
       zstd ;\
+    rm -f /etc/apt/apt.conf.d/99build-retries ;\
     mv /etc/nginx /etc/nginx.orig ;\
     mv /etc/modsecurity /etc/modsecurity.orig ;\
     mkdir -p /etc/nginx /etc/modsecurity ;\
@@ -92,8 +102,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       arm64) S6_ARCH=aarch64 ;; \
       armhf) S6_ARCH=arm ;; \
     esac ;\
-    curl -fsSL -o /tmp/s6-noarch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" ;\
-    curl -fsSL -o /tmp/s6-arch.tar.xz   "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" ;\
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/s6-noarch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" ;\
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/s6-arch.tar.xz   "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" ;\
     tar -C / -Jxpf /tmp/s6-noarch.tar.xz ;\
     tar -C / -Jxpf /tmp/s6-arch.tar.xz ;\
     rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz ;\
