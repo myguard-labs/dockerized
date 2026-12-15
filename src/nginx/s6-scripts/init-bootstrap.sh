@@ -20,6 +20,24 @@ if [ ! -f /etc/nginx/nginx.conf ]; then
     echo "[NGINX] Default configurations are being copied to /etc/nginx and /etc/modsecurity as no existing configs were found."
     cp -r /etc/nginx.orig/* /etc/nginx/
 fi
+# Refresh /etc/modsecurity from the image copy. A volume from an older image
+# can hold an entry whose type has since changed (crs/plugins-enabled/empty was
+# a directory; the CRS package now ships it as a symlink). cp -r refuses to
+# replace a directory with a non-directory or the reverse, which aborts the
+# boot, so drop such stale entries first and let the image copy win.
+(cd /etc/modsecurity.orig && find . -mindepth 1) | while IFS= read -r p; do
+    p="${p#./}"
+    s="/etc/modsecurity.orig/$p"
+    d="/etc/modsecurity/$p"
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    s_dir=0; d_dir=0
+    if [ -d "$s" ] && [ ! -L "$s" ]; then s_dir=1; fi
+    if [ -d "$d" ] && [ ! -L "$d" ]; then d_dir=1; fi
+    if [ "$s_dir" != "$d_dir" ]; then
+        echo "[MODSEC] Replacing stale $d (type changed in the image)"
+        rm -rf "${d:?}"
+    fi
+done
 cp -r /etc/modsecurity.orig/* /etc/modsecurity/
 
 # Healthz vhost: always (re)install, even when /etc/nginx is pre-seeded or
