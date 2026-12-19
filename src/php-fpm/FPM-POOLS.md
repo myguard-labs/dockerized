@@ -100,7 +100,7 @@ restarts.
 |--------------------------------------------------------------|-------------|-----------------------------------------------------|
 | `pool.d/www.conf`                                            | `php-fpm`   | public pool — hardened, CMS-sized                   |
 | `pool.d/agent.conf`                                          | `php-fpm`   | trusted pool — empty disable_functions, permissive SP |
-| `cli/conf.d/06-snuffleupagus-cli.ini`                        | `php-fpm`   | CLI SAPI sp.configuration_file (silences load warning) |
+| `cli/conf.d/99-snuffleupagus-cli.ini`                        | php-fpm     | CLI package downloads                               |
 | `conf.d/90-cms.ini` (from `docker-cms`)                      | `docker-cms`| globals only — expose_php, timezone, logging        |
 
 ### Per-pool, NOT in global conf.d
@@ -151,10 +151,10 @@ between the public and operator pools.
 
 ## Snuffleupagus
 
-Loaded globally via `/etc/php/<ver>/mods-available/snuffleupagus<ver>.ini`,
-which is symlinked into BOTH `fpm/conf.d/` AND `cli/conf.d/`. The package
-ships five rulebooks; pools and the CLI pick one via
-`sp.configuration_file`:
+Ondřej Surý's package enables the extension in both `fpm/conf.d/` and
+`cli/conf.d/`. The image ships the five MyGuard rulebooks in
+`/etc/php/<ver>/php-snuffleupagus/`. Pools and the CLI select a profile
+through `sp.configuration_file`.
 
 - `[www]` → `/etc/php/<ver>/php-snuffleupagus/wordpress-strict.rules`
   (full SP HEAD-safe WP ruleset — belt-and-braces with the per-pool
@@ -162,10 +162,9 @@ ships five rulebooks; pools and the CLI pick one via
 - `[agent]` → `/etc/php/<ver>/php-snuffleupagus/mcp-agent.rules`
   (permissive — allows `proc_open` / `exec` / `passthru` that MCP and
   WP-CLI need).
-- CLI SAPI → `mcp-agent.rules` as well, via the auto-generated
-  `cli/conf.d/06-snuffleupagus-cli.ini`. Without this, every `wp` or
-  `php -r` invocation prints a "No configuration specified via
-  sp.configuration_file" warning.
+- CLI SAPI → `cli.rules` via `cli/conf.d/99-snuffleupagus-cli.ini`.
+  This profile adds the HTTPS wrapper to the agent rules for package
+  downloads. The image configures it before running Composer.
 
 The strict ruleset is the *defence in depth* layer for the public
 pool: even if a future operator accidentally removes the per-pool

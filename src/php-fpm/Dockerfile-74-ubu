@@ -98,15 +98,37 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     [ -z "$ucf_new" ] || apt-mark auto ucf ;\
     test -x /usr/bin/ucf ; test ! -e /usr/bin/ucf.real
 
+COPY snuffleupagus/*.rules /usr/local/share/php-snuffleupagus/
+
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     set -ex ;\
+    # Sury enables its default rules for CLI PHP. Install our application \
+    # profiles before running Composer. The CLI needs HTTPS for package \
+    # downloads. The FPM agent pool uses the original profile. \
+    for config in /etc/php/*; do \
+        [ -f "$config/mods-available/snuffleupagus.ini" ] || continue ;\
+        rules="$config/php-snuffleupagus" ;\
+        install -d -m 0755 "$rules" ;\
+        install -m 0644 /usr/local/share/php-snuffleupagus/*.rules "$rules/" ;\
+        sed 's/^sp\.wrappers_whitelist\.list("file,php,phar");$/sp.wrappers_whitelist.list("file,php,phar,https");/' \
+            "$rules/mcp-agent.rules" > "$rules/cli.rules" ;\
+        printf 'sp.configuration_file=%s/cli.rules\n' "$rules" \
+            > "$config/cli/conf.d/99-snuffleupagus-cli.ini" ;\
+    done ;\
+    /usr/local/sbin/snuffleupagus-secret ;\
     cd /tmp ;\
-    /usr/bin/php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');" ;\
+    /usr/bin/php -r "copy('https://getcomposer.org/installer', 'composer-setup.php') or exit(1);" ;\
     /usr/bin/php composer-setup.php --filename=composer --install-dir=/usr/bin ;\
-    /usr/bin/php -r "unlink('composer-setup.php');" ;\
-    /usr/bin/php -r "copy('https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar', '/usr/bin/wp');" ;\
+    rm -f composer-setup.php ;\
+    /usr/bin/php -r "copy('https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar', '/usr/bin/wp') or exit(1);" ;\
     chmod 0755 /usr/bin/wp /usr/bin/composer ;\
+    # Reset the build-only keys in this layer. Bootstrap generates a fresh \
+    # key for each container after populating /etc/php from /etc/php.orig. \
+    for f in /etc/php/*/php-snuffleupagus/*.rules; do \
+        [ -e "$f" ] || continue ; \
+        sed -i -E 's/^(sp\.global\.secret_key\(")[^"]*("\);)/\1YOU _DO_ NEED TO CHANGE THIS WITH SOME RANDOM CHARACTERS.\2/' "$f" ; \
+    done ;\
     # ---- sudo: re-installed (base strips it) and locked down ---- \
     # Binary perm 4750 root:sudo → only root and members of the `sudo` \
     # group can execute it. Only `agent` is in the sudo group. www-data \
@@ -400,28 +422,6 @@ RUN rm -rf /tmp/* ;\
             echo "; --- Snuffleupagus: permissive ruleset (trusted pool) -----------------" ; \
             echo "php_admin_value[sp.configuration_file] = /etc/php/${ver}/php-snuffleupagus/mcp-agent.rules" ; \
         } > "${d}agent.conf" ; \
-        # CLI SAPI: php-snuffleupagus now symlinks into cli/conf.d/ too \
-        # (post 0.13.0...-4myguard0). Without sp.configuration_file set, \
-        # every `wp`/`php -r` invocation prints a warning. Point CLI at \
-        # mcp-agent.rules — the same permissive ruleset the agent pool \
-        # uses, since WP-CLI / Imagick / cwebp also need proc_open/exec. \
-        if [ -d "/etc/php/${ver}/cli/conf.d" ]; then \
-            { \
-                echo "; Pick a rulebook for the CLI SAPI. snuffleupagus is loaded" ; \
-                echo "; via mods-available/snuffleupagus<ver>.ini and warns on every" ; \
-                echo "; invocation unless sp.configuration_file is set." ; \
-                echo "; mcp-agent.rules is the permissive ruleset that allows the" ; \
-                echo "; proc_open / exec / passthru calls WP-CLI / Imagick / cwebp need." ; \
-                echo "sp.configuration_file = /etc/php/${ver}/php-snuffleupagus/mcp-agent.rules" ; \
-            } > "/etc/php/${ver}/cli/conf.d/06-snuffleupagus-cli.ini" ; \
-        fi ; \
-    done ;\
-    # The snuffleupagus postinst wrote a random secret_key at install time; \
-    # put the placeholder back so the image carries no key and \
-    # /usr/local/sbin/snuffleupagus-secret makes one per container at start. \
-    for f in /etc/php/*/php-snuffleupagus/*.rules; do \
-        [ -e "$f" ] || continue ; \
-        sed -i -E 's/^(sp\.global\.secret_key\(")[^"]*("\);)/\1YOU _DO_ NEED TO CHANGE THIS WITH SOME RANDOM CHARACTERS.\2/' "$f" ; \
     done ;\
     mv /etc/php /etc/php.orig && mkdir -p /etc/php ;\
     mv /etc/nullmailer /etc/nullmailer.orig && mkdir -p /etc/nullmailer ;\

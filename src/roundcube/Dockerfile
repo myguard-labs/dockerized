@@ -5,7 +5,7 @@
 #   * base   : eilandert/debian-base:stable (Debian trixie, already hardened,
 #              already carries the deb.myguard.nl apt repo + GPG key)
 #   * php    : 8.5 FPM from the ondrej PPA mirror (edge.deb.myguard.nl)
-#   * waf    : php8.5-snuffleupagus from the myguard repo (strict roundcube.rules)
+#   * waf    : Ondrej's php8.5-snuffleupagus with the image's strict roundcube.rules
 #   * httpd  : angie-minimal, single merged config, listens on :8080 so the
 #              container can run with ALL capabilities dropped (no privileged
 #              port bind needed).
@@ -46,7 +46,7 @@ COPY --chmod=0755 s6-scripts/init-bootstrap.sh /etc/s6-overlay/scripts/init-boot
 
 # ---------------------------------------------------------------------------
 # 1. APT repos + runtime packages
-#    The myguard repo (php8.5-snuffleupagus, angie) is inherited from the base
+#    The myguard repo (angie) is inherited from the base
 #    image. We only need to add the ondrej PHP mirror for the php8.5-* stack.
 #    opcache ships inside php8.5-common (ondrej), so it is NOT a separate dep.
 # ---------------------------------------------------------------------------
@@ -55,10 +55,7 @@ COPY --chmod=0755 s6-scripts/init-bootstrap.sh /etc/s6-overlay/scripts/init-boot
 # /etc/angie/angie.conf or pool.d/www.conf and never raises a conffile prompt.
 COPY angie.conf  /usr/local/share/roundcube/angie.conf
 COPY phpfpm.conf /usr/local/share/roundcube/www.conf
-# Strict, source-audited Roundcube Snuffleupagus rulebook. Shipped here so the
-# image carries it even before the php-snuffleupagus .deb (which also ships it)
-# is rebuilt+republished. Moved into place inside the build RUN, after the
-# package is installed, so it overwrites the packaged copy.
+# Strict Roundcube Snuffleupagus rulebook owned by this image.
 COPY roundcube.rules /usr/local/share/roundcube/roundcube.rules
 
 # Local custom skins (live outside this build context; wired in as named build
@@ -110,6 +107,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     dpkg-divert --local --rename --remove /usr/bin/ucf ;\
     test -z "$ucf_new" || apt-mark auto ucf ;\
     test -x /usr/bin/ucf ; test ! -e /usr/bin/ucf.real ;\
+    # Trusted build and bootstrap commands use the CLI policy. The FPM pool \
+    # loads the strict Roundcube rulebook. \
+    install -d -m 0755 "/etc/php/${PHPVERSION}/php-snuffleupagus" ;\
+    : > "/etc/php/${PHPVERSION}/php-snuffleupagus/cli-empty.rules" ;\
+    printf 'sp.configuration_file=/etc/php/%s/php-snuffleupagus/cli-empty.rules\n' "${PHPVERSION}" \
+        > "/etc/php/${PHPVERSION}/cli/conf.d/99-snuffleupagus-cli.ini" ;\
     # ---- composer (transient) ----
     php -r "copy('https://getcomposer.org/installer', '/tmp/composer-setup.php');" ;\
     php /tmp/composer-setup.php --filename=composer --install-dir=/usr/bin ;\
@@ -146,6 +149,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     cd "${INSTALLDIR}" ;\
     # RC <=1.6 ships composer.json-dist; RC 1.7+ ships composer.json directly.
     test -f composer.json-dist && mv composer.json-dist composer.json || true ;\
+    # Backport Roundcube 3076ff3 for releases that cap HTML5 at vulnerable 2.9.x. \
+    sed -E -i 's#("masterminds/html5"[[:blank:]]*:[[:blank:]]*)"~2\.9\.0"#\1"^2.9"#' composer.json ;\
     # Pull elastic4mobile from the eilandert fork, NOT upstream. The fork keeps
     # the upstream composer name `roundcube/elastic4mobile`, so without this repo
     # entry composer resolves it off plugins.roundcube.net (upstream).
@@ -164,7 +169,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # Every dependency of the fork MUST therefore be mirrored here by hand —
     # keep this `require` in sync with the fork's composer.json.
     composer config repositories.elastic4mobile '{"type":"package","package":{"name":"roundcube/elastic4mobile","version":"dev-master","type":"roundcube-plugin","dist":{"type":"tar","url":"https://github.com/eilandert/roundcube-elastic4mobile/archive/refs/heads/master.tar.gz"},"require":{"php":">=7.3.0","roundcube/plugin-installer":">=0.1.3","mobiledetect/mobiledetectlib":"^4.8"}}}' ;\
-    composer -n update --no-dev --no-scripts --no-autoloader ;\
+    # The complete release includes prebuilt vendor files, including source \
+    # packages without .git. Resolve the lock, then install into a fresh tree. \
+    composer -n update --no-dev --no-scripts --no-install ;\
+    rm -rf vendor ;\
     # All extra deps in ONE require: a single dependency solve instead of six.
     # Generate the authoritative classmap in this invocation, while the
     # Roundcube installer knows its install paths. A separate dump-autoload
@@ -243,18 +251,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         -e 's@^upload_max_filesize\s*=.*@upload_max_filesize = 25M@' \
         -e 's@^post_max_size\s*=.*@post_max_size = 32M@' \
         "/etc/php/${PHPVERSION}/fpm/php.ini" ;\
-    # ---- Snuffleupagus: give the CLI SAPI an empty rulebook ----
-    # The package symlinks the SP extension into BOTH fpm/ and cli/ conf.d, but
-    # only the FPM pool sets sp.configuration_file (via php_admin_value). The CLI
-    # scripts bootstrap runs (initdb/gc/deluser) therefore load SP with no
-    # rulebook -> "No configuration specified via sp.configuration_file" warning.
-    # SP has no on/off flag (only sp.configuration_file), so point the CLI at an
-    # EMPTY rules file: loads cleanly, applies zero rules (CLI is trusted
-    # bootstrap, not request-facing -- it does not need request hardening, and
-    # the request rulebook could block legitimate CLI DB ops).
-    : > "/etc/php/${PHPVERSION}/php-snuffleupagus/cli-empty.rules" ;\
-    printf 'sp.configuration_file=/etc/php/%s/php-snuffleupagus/cli-empty.rules\n' "${PHPVERSION}" \
-        > "/etc/php/${PHPVERSION}/cli/conf.d/99-snuffleupagus-cli.ini" ;\
     # ---- s6-overlay (rootless PID1 supervisor) ----
     # Fetch the noarch + per-arch tarballs and unpack to /. dpkg arch -> s6 arch.
     S6_ARCH="$(dpkg --print-architecture)" ;\
@@ -276,7 +272,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # `|| true`: -prune+rm makes find revisit deleted dirs and exit non-zero,
     # which would trip `set -e`; the deletion still happens.
     find vendor -type d \( -iname tests -o -iname test -o -iname doc -o -iname docs \
-           -o -iname examples -o -iname '.github' \) -prune -exec rm -rf {} + || true ;\
+           -o -iname examples -o -iname '.git' -o -iname '.github' \) -prune -exec rm -rf {} + || true ;\
     find vendor plugins -type f \( -iname '*.md' -o -iname '*.dist' -o -iname '.gitignore' \
            -o -iname '.gitattributes' -o -iname 'phpunit*.xml*' -o -iname '*.map' \) -delete || true ;\
     # Keep curl: the runtime healthcheck + fpm-watch use it (loopback healthz).

@@ -40,11 +40,10 @@ COPY    s6-rc.d/ /etc/s6-overlay/s6-rc.d/
 COPY --chmod=0755 s6-scripts/init-bootstrap.sh /etc/s6-overlay/scripts/init-bootstrap.sh
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked <<'BUILD_VIMBADMIN'
     set -eux ;\
     rm -f /etc/apt/apt.conf.d/docker-clean ;\
-    # PHP 8.5 from the ondrej mirror on our edge repo (fleet convention);
-    # angie + php-snuffleupagus from the signed deb.myguard.nl repo (debian-base).
+    # The base image configures MyGuard's Angie repository. Add Ondrej's PHP mirror.
     echo "deb [signed-by=/usr/share/keyrings/deb.myguard.nl.gpg] http://edge.deb.myguard.nl:8888/mirror/ondrej-php ${DIST} main" > /etc/apt/sources.list.d/ondrej-php.list ;\
     apt-get update ;\
     # Same ucf stub as src/php-fpm/.generate.sh (see there).
@@ -66,6 +65,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     dpkg-divert --local --rename --remove /usr/bin/ucf ;\
     [ -z "$ucf_new" ] || apt-mark auto ucf ;\
     test -x /usr/bin/ucf ; test ! -e /usr/bin/ucf.real ;\
+    # Apply the image's CLI policy before Composer. FPM loads the strict
+    # ViMbAdmin rulebook from the writable runtime directory.
+    phpdismod -v 8.5 -s cli snuffleupagus ;\
     # ---- s6-overlay (PID1 supervisor) — fetch noarch + this build's arch ----
     # deb images build dual-arch (amd64+arm64); pick the matching tarball.
     case "$(dpkg --print-architecture)" in \
@@ -115,14 +117,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     # runtime copy (see the sed below).
     install -D -m 0644 "${INSTALL_PATH}/contrib/snuffleupagus/vimbadmin-strict.list" \
         /usr/share/vimbadmin/vimbadmin-strict.list ;\
-    # Disable Snuffleupagus for the CLI SAPI entirely. SP only needs to harden
-    # the web (FPM) surface; the CLI runs trusted local scripts (vimbtool,
-    # bootstrap, cron queue runner). Leaving the extension enabled in CLI
-    # without a rulebook emits a "no sp.configuration_file" warning on every
-    # invocation, and pointing it at the runtime ruleset would fatal during the
-    # bootstrap secret_key generation. Removing the CLI conf.d symlink avoids
-    # both: no warning, no fatal, FPM protection unchanged.
-    rm -f /etc/php/8.5/cli/conf.d/*snuffleupagus*.ini ;\
     # ---- PHP-FPM pool: the fork's hardened pool ----------------------
     rm -f /etc/php/8.5/fpm/pool.d/www.conf ;\
     install -D -m 0644 "${INSTALL_PATH}/contrib/php-fpm/vimbadmin.conf" \
@@ -229,6 +223,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     chmod 0644 /usr/share/vimbadmin/* ;\
     # ---- strip any leftover setuid/setgid bits ----------------------
     find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod -s {} + 2>/dev/null || true
+BUILD_VIMBADMIN
 
 # Our Angie config replaces the package default (copied AFTER install so it
 # doesn't collide with the angie-common conffile during dpkg setup).

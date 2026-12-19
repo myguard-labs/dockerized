@@ -1,0 +1,121 @@
+
+# php-relax.rules — minimal baseline for any PHP application.
+#
+# Intent: catch the unambiguous RCE primitives that no normal app uses
+# (remote include, path traversal in include, decode-chain eval,
+# environment hijacking, mail header injection), without enforcing
+# anything that depends on the app being a CMS. Pair this with
+# wordpress-strict.rules, wordpress-lax.rules, mcp-agent.rules, or
+# roundcube.rules for application-specific tightening.
+#
+# HEAD-compat notes (see feedback-snuffleupagus-head-quirks):
+#   - never .include another rulebook here (silent secret_key /
+#     memory_limit conflicts);
+#   - no sp.global_strict.enable() (breaks WP / RC on PHP 8.5);
+#   - no sp.upload_validation.enable() without .script();
+#   - memory_limit max suffix "2G" is parsed wrong — use "1024M".
+#
+# The "YOU _DO_ NEED..." placeholder secret_key is a template: the
+# postinst renders this file into /etc with the host-wide key from
+# /etc/php-snuffleupagus/secret_key (see README.rules).
+
+# ---- Mandatory init (HEAD refuses to load without secret_key) ----
+sp.global.secret_key("YOU _DO_ NEED TO CHANGE THIS WITH SOME RANDOM CHARACTERS.");
+sp.harden_random.enable();
+
+@condition extension_loaded("xml");
+sp.xxe_protection.enable();
+@end_condition;
+
+# ---- Stream-wrapper whitelist ----
+# data://, zip://, http:// are common SSRF / RFI vectors when reached
+# via user input. Keep only what real code legitimately uses.
+sp.wrappers_whitelist.list("file,php,phar");
+
+# ---- Remote-include / RFI guard ----
+# A `require($_GET['url'])` bug becomes RCE without these. Whitelist
+# by scheme prefix only — DO NOT use the upstream "value_r('\.php$').allow()"
+# pattern, HEAD's evaluation order broke it.
+# include/require are language constructs: Snuffleupagus only checks them
+# when a rule names the construct exactly. A function_r() rule is never
+# consulted for them, so each construct needs its own line.
+sp.disable_function.function("include").value_r("(?i)^(https?|ftp|data|expect|zip|ssh2|glob|rar|ogg)://").drop();
+sp.disable_function.function("include_once").value_r("(?i)^(https?|ftp|data|expect|zip|ssh2|glob|rar|ogg)://").drop();
+sp.disable_function.function("require").value_r("(?i)^(https?|ftp|data|expect|zip|ssh2|glob|rar|ogg)://").drop();
+sp.disable_function.function("require_once").value_r("(?i)^(https?|ftp|data|expect|zip|ssh2|glob|rar|ogg)://").drop();
+
+# Include from any php:// stream is code injection: php://input runs the
+# request body, php://filter decodes (rot13, base64) and runs a file.
+# Wrapper names are case-insensitive in PHP, so the regexes are too.
+sp.disable_function.function("include").value_r("(?i)^php://").drop();
+sp.disable_function.function("include_once").value_r("(?i)^php://").drop();
+sp.disable_function.function("require").value_r("(?i)^php://").drop();
+sp.disable_function.function("require_once").value_r("(?i)^php://").drop();
+# Absolute local-file inclusion: procfs/devfs (environ, fd/0 = request body) and PHP session files.
+sp.disable_function.function("include").value_r("^/(proc|dev|var/lib/php/sessions)/|/sess_[A-Za-z0-9,-]+$").drop();
+sp.disable_function.function("include_once").value_r("^/(proc|dev|var/lib/php/sessions)/|/sess_[A-Za-z0-9,-]+$").drop();
+sp.disable_function.function("require").value_r("^/(proc|dev|var/lib/php/sessions)/|/sess_[A-Za-z0-9,-]+$").drop();
+sp.disable_function.function("require_once").value_r("^/(proc|dev|var/lib/php/sessions)/|/sess_[A-Za-z0-9,-]+$").drop();
+
+# 3+ stacked "../" in an include path is always traversal abuse.
+sp.disable_function.function("include").value_r("(\\.\\./+(\\./+)*){3}").drop();
+sp.disable_function.function("include_once").value_r("(\\.\\./+(\\./+)*){3}").drop();
+sp.disable_function.function("require").value_r("(\\.\\./+(\\./+)*){3}").drop();
+sp.disable_function.function("require_once").value_r("(\\.\\./+(\\./+)*){3}").drop();
+
+# ---- Eval / decode-chain webshells ----
+# eval(base64_decode($_POST['x'])) is the canonical webshell. Block
+# decode functions inside eval-context.
+sp.eval_blacklist.list("base64_decode,str_rot13,gzuncompress,gzinflate");
+
+# assert($string) is string-eval. No legitimate modern use.
+sp.disable_function.function("assert").param("assertion").param_type("string").drop();
+
+# Removed in PHP 8.0+; block here too for older runtimes.
+sp.disable_function.function("create_function").drop();
+
+# system(base64_decode($x)) = shell-exec webshell. Same chain pattern.
+sp.disable_function.function("system>base64_decode").drop();
+sp.disable_function.function("shell_exec>base64_decode").drop();
+sp.disable_function.function("exec>base64_decode").drop();
+sp.disable_function.function("passthru>base64_decode").drop();
+sp.disable_function.function("proc_open>base64_decode").drop();
+
+# ---- Environment hijacking ----
+# LD_PRELOAD / GCONV_PATH / PATH / IFS turn any later subprocess call
+# into privilege escalation. Regular apps don't reset these at runtime.
+sp.disable_function.function("putenv").pos("0").value_r("^LD_").drop();
+sp.disable_function.function("putenv").pos("0").value_r("^GCONV_").drop();
+sp.disable_function.function("putenv").pos("0").value_r("^PATH=").drop();
+sp.disable_function.function("putenv").pos("0").value_r("^IFS=").drop();
+
+# ---- Mail header injection ----
+sp.disable_function.function("mail").param("to").value_r("\\n").drop().alias("newline in mail() To:");
+sp.disable_function.function("mail").param("subject").value_r("\\n").drop().alias("newline in mail() Subject:");
+sp.disable_function.function("mail").pos("4").value_r("\\-").drop();
+sp.disable_function.function("mail").param("additional_headers").key_r("^(to|b?cc)$").drop();
+
+# ---- chmod: block world-writable (0666) and world-executable (0777) ----
+sp.disable_function.function("chmod").pos("1").value("438").drop();
+sp.disable_function.function("chmod").pos("1").value("511").drop();
+
+# ---- Uploaded file -> .php / .htaccess rename ----
+sp.disable_function.function("move_uploaded_file").pos("1").value_r("\\.ph").drop();
+sp.disable_function.function("move_uploaded_file").pos("1").value_r("\\.ht").drop();
+
+# ---- cURL SSL safety + file:// SSRF guard ----
+# Setting VERIFYPEER/VERIFYHOST to 1/2 (verification on) must stay
+# allowed; only the "off" values fall through to the drops below.
+# Snuffleupagus stringifies a bool true argument as "TRUE".
+sp.disable_function.function("curl_setopt").param("value").value("TRUE").allow();
+sp.disable_function.function("curl_setopt").param("value").value("1").allow();
+sp.disable_function.function("curl_setopt").param("value").value("2").allow();
+sp.disable_function.function("curl_setopt").param("option").value("64").drop().alias("CURLOPT_SSL_VERIFYPEER off blocked");
+sp.disable_function.function("curl_setopt").param("option").value("81").drop().alias("CURLOPT_SSL_VERIFYHOST off blocked");
+sp.disable_function.function("curl_setopt").param("value").value_r("(?i)^\\s*file://").drop().alias("file:// in curl blocked");
+sp.disable_function.function("curl_init").param("url").value_r("(?i)^\\s*file://").drop().alias("file:// in curl blocked");
+
+# curl_setopt_array() takes the same options as an array; SP reads one key per rule.
+sp.disable_function.function("curl_setopt_array").param("options[64]").value_r("^(FALSE|0|)$").drop().alias("CURLOPT_SSL_VERIFYPEER off blocked");
+sp.disable_function.function("curl_setopt_array").param("options[81]").value_r("^(FALSE|0|)$").drop().alias("CURLOPT_SSL_VERIFYHOST off blocked");
+sp.disable_function.function("curl_setopt_array").param("options[10002]").value_r("(?i)^\\s*file://").drop().alias("file:// in curl blocked");
