@@ -21,7 +21,7 @@ set -u
 
 ACTION="${1:-report}"
 DRP_URL="${DRP_URL:-http://rspamd-drp:8077}"
-DRP_TOKEN="${DRP_TOKEN:-}"          # must match the shim's SHIM_TOKEN
+DRP_TOKEN="${DRP_TOKEN:-}"          # must match gozer's GOZER_TOKEN
 
 case "$ACTION" in
     report)      EP="$DRP_URL/report" ;;
