@@ -310,6 +310,11 @@ WORKDIR ${INSTALLDIR}
 USER roundcube:roundcube
 EXPOSE 8080
 
+# Fail the build when PHP rejects the strict rulebook or the login page does not
+# load with it. The script is mounted, so it is not part of the image.
+RUN --mount=type=bind,source=check-rules.sh,target=/mnt/check-rules.sh \
+    sh /mnt/check-rules.sh "/etc/php/${PHPVERSION}/php-snuffleupagus/roundcube.rules" "${INSTALLDIR}"
+
 # S6_READ_ONLY_ROOT: rootfs is read-only, so s6 lays its scratch under /run.
 # WAIT_FOR_SERVICES_MAXTIME=0: wait indefinitely for the init oneshot.
 # IF_STAGE2_FAILS=2: a failed init brings the whole container down (fail fast).

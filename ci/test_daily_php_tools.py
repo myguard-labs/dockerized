@@ -58,6 +58,13 @@ class DailyPhpToolsTest(unittest.TestCase):
         self.assertIn('php_admin_value[sp.configuration_file]', vimbadmin)
         self.assertIn('vimbadmin-strict.list', vimbadmin)
 
+    def test_roundcube_build_runs_the_rule_check(self):
+        source = (ROOT / 'src/roundcube/Dockerfile').read_text()
+        step = source.index('sh /mnt/check-rules.sh')
+        self.assertLess(source.index('USER roundcube:roundcube'), step)
+        self.assertNotIn('COPY check-rules.sh', source)
+        self.assertTrue((ROOT / 'src/roundcube/check-rules.sh').is_file())
+
     def test_roundcube_backports_only_the_old_html5_constraint(self):
         source = (ROOT / 'src/roundcube/Dockerfile').read_text()
         command = next(line.strip().removesuffix(';\\').strip()
