@@ -92,6 +92,22 @@ class PhpVersionWiring(unittest.TestCase):
                     for ext in exts:
                         self.assertNotRegex(text, rf"php{re.escape(v)}-{ext}\b")
 
+    def test_php86_installs_sury_extensions_in_single_and_multi_images(self):
+        extensions = {
+            "apcu", "igbinary", "imagick", "imap", "memcache", "memcached",
+            "pspell", "redis", "snuffleupagus", "zstd",
+        }
+        for variant in ("86", "multi"):
+            for distro in ("deb", "ubu"):
+                path = ROOT / f"src/php-fpm/Dockerfile-{variant}-{distro}"
+                packages = set(re.findall(
+                    r"^[ \t]+php8\.6-([a-z0-9]+)(?=[ \t;\\]|$)",
+                    path.read_text(), re.MULTILINE,
+                ))
+                with self.subTest(file=path.name):
+                    self.assertSetEqual(extensions - packages, set())
+                    self.assertNotIn("opcache", packages)
+
     def test_negative_control_detects_missing_pair(self):
         text = (ROOT / "src/nginx/s6-rc.d/php-fpm/run").read_text()
         stripped = text.replace(" 8.6:PHP86", "")

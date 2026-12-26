@@ -242,21 +242,31 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       php8.5-zip \
       php8.6 \
       php8.6-fpm \
+      php8.6-apcu \
       php8.6-bcmath \
       php8.6-cli \
       php8.6-curl \
       php8.6-gd \
       php8.6-gmp \
+      php8.6-igbinary \
+      php8.6-imagick \
+      php8.6-imap \
       php8.6-intl \
       php8.6-ldap \
+      php8.6-memcache \
+      php8.6-memcached \
       php8.6-mbstring \
       php8.6-mysql \
+      php8.6-pspell \
       php8.6-pgsql \
       php8.6-readline \
+      php8.6-redis \
       php8.6-soap \
       php8.6-sqlite3 \
       php8.6-tidy \
       php8.6-xml \
+      php8.6-zstd \
+      php8.6-snuffleupagus \
       php8.6-zip ;\
     rm -f /usr/bin/ucf ;\
     dpkg-divert --local --rename --remove /usr/bin/ucf ;\

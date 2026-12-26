@@ -46,9 +46,13 @@ strip_exts() {
     done
 }
 
-# Ubuntu-only strips: ondrej-noble lacks PECL extras + 8.4+ imap/pspell.
+# Apply the legacy Ubuntu package exclusions. The Resolute mirror carries
+# the full PHP 8.6 extension set.
 apply_ubuntu_strips() {
     local file="$1" version="$2"
+    if [[ "$version" == 8.6 ]]; then
+        return 0
+    fi
     strip_exts "$file" "$version" "${PHP_UBUNTU_MISSING_EXTS[@]}"
     local ext cutoff
     for ext in "${!PHP_UBUNTU_MISSING_CUTOFF[@]}"; do

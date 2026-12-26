@@ -77,12 +77,10 @@ declare -gA PHP_REMOVAL_CUTOFF=(
 # ============================================================================
 # PHP PACKAGES MISSING FROM ondrej-php Ubuntu mirror (resolute)
 # ============================================================================
-# The deb.myguard.nl ondrej-php mirror is well-stocked for Debian trixie but
-# for Ubuntu resolute it ships only the bare php<ver>-<core-ext> packages — no
-# PECL extras, no snuffleupagus, and imap/pspell disappear at 8.4+.
-# These maps drive Ubuntu-only line strips in src/php-fpm/.generate.sh.
+# These Ubuntu-only exclusions cover the legacy package sets. The mirror
+# ships the full PHP 8.6 extension set on Resolute.
 
-# Extensions absent from the Ubuntu mirror for every PHP version.
+# Extensions excluded from the legacy Ubuntu package sets.
 declare -ga PHP_UBUNTU_MISSING_EXTS=(
     igbinary
     imagick
@@ -93,7 +91,7 @@ declare -ga PHP_UBUNTU_MISSING_EXTS=(
     snuffleupagus
 )
 
-# Extensions absent from the Ubuntu mirror starting at a given PHP version.
+# Extensions excluded from the legacy Ubuntu sets starting at this version.
 declare -gA PHP_UBUNTU_MISSING_CUTOFF=(
     [imap]="8.4"
     [pspell]="8.4"
@@ -102,11 +100,9 @@ declare -gA PHP_UBUNTU_MISSING_CUTOFF=(
 # ============================================================================
 # PHP PACKAGES MISSING PER VERSION (both distros)
 # ============================================================================
-# Mirror gaps that apply to single AND multi-distro Dockerfiles, both
-# Ubuntu and Debian. Applied on the per-version template chunk before
-# concat, so the multi-distro Dockerfile inherits the strip.
+# Package exclusions for both distros. PHP 8.5 and 8.6 bundle OPcache.
 declare -gA PHP_VERSION_MISSING_EXTS=(
     [5.6]="igbinary imagick memcache memcached redis zstd snuffleupagus"
     [8.5]="opcache"
-    [8.6]="apcu igbinary imagick imap memcache memcached opcache pspell redis zstd snuffleupagus"
+    [8.6]="opcache"
 )
