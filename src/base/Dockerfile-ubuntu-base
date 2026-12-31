@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         echo 'Pin: release a=resolute-backports'; \
         echo 'Pin-Priority: 600'; \
     } > /etc/apt/preferences.d/99backports ;\
-    apt-get update ;\
+    apt-get -o Acquire::Retries=5 update --error-on=any ;\
     apt-get install -y --no-install-recommends ssl-cert eatmydata ;\
     # apt runs dpkg (and every maintainer script) under eatmydata, then syncs \
     # once when dpkg exits. Per-file fsync dominates installs under QEMU \
@@ -44,7 +44,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     chmod 0755 /usr/local/sbin/dpkg-eatmydata ;\
     echo 'Dir::Bin::dpkg "/usr/local/sbin/dpkg-eatmydata";' > /etc/apt/apt.conf.d/00eatmydata ;\
     echo "deb [signed-by=/usr/share/keyrings/deb.myguard.nl.gpg] http://deb.myguard.nl:8888 ${DIST} main" > /etc/apt/sources.list.d/deb.myguard.nl.list ;\
-    apt-get -y update ;\
+    # Fail here when a repository cannot be fetched or verified (for example an \
+    # expired archive key), instead of shipping a base that breaks its children. \
+    apt_ok=0 ;\
+    for _ in 1 2 3; do \
+      if apt-get -o Acquire::Retries=5 update --error-on=any; then apt_ok=1; break; fi; \
+      sleep 30; \
+    done ;\
+    test "${apt_ok}" = 1 ;\
     apt-get install -y --no-install-recommends ca-certificates tzdata libjemalloc2 libmimalloc3 wait-for-it openssl ;\
     apt-get -y upgrade ;\
     apt-get purge -y --allow-remove-essential e2fsprogs libext2fs2 iproute2 ;\
@@ -85,7 +92,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         rm -f "$path" ; \
     } ;\
     for file in /usr/sbin/e2* /usr/sbin/e4* /usr/sbin/fs* /usr/sbin/mk* /usr/sbin/swap* /sbin/e2* /sbin/e4* /sbin/fs* /sbin/mk* /sbin/swap*; do \
-        [ -e "$file" ] || [ -L "$file" ] || continue ; \
+        test -e "$file" || test -L "$file" || continue ; \
         remove_path "$file" ; \
     done ;\
     for file in backblocks dumpe2fs fstrim isosize resize2fs rtcwake sulogin tune2fs wipefs; do \

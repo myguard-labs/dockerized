@@ -32,7 +32,10 @@ for variant in "${!VARIANTS[@]}"; do
     output="Dockerfile-${variant}"
 
     log_info "  $variant: FROM=$from DIST=$dist"
-    process_template "$TEMPLATE" "$output" "TEMPLATE1=$from" "TEMPLATE2=$dist"
+    # Not #NAME#: that reads as a comment after FROM, so linters cannot parse it.
+    cp "$TEMPLATE" "$output"
+    safe_sed "__TEMPLATE1__" "$from" "$output"
+    safe_sed "__TEMPLATE2__" "$dist" "$output"
 done
 
 log_info "✓ Base images generated"
